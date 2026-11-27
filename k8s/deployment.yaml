@@ -1,40 +1,49 @@
 apiVersion: apps/v1
 kind: Deployment
+
 metadata:
   name: my-web-app
   namespace: my-web-app
   labels:
     app: my-web-app
+
 spec:
   replicas: 2
+
   selector:
     matchLabels:
       app: my-web-app
+
   template:
     metadata:
       labels:
         app: my-web-app
+
     spec:
       containers:
         - name: my-web-app
           image: ashokvaddevalli/my-web-app:latest
-          imagePullPolicy: IfNotPresent
+          imagePullPolicy: Always
+
           ports:
             - name: http
               containerPort: 5000
               protocol: TCP
+
           readinessProbe:
             httpGet:
               path: /health
               port: 5000
             initialDelaySeconds: 5
             periodSeconds: 10
+
           livenessProbe:
             httpGet:
               path: /health
               port: 5000
             initialDelaySeconds: 15
             periodSeconds: 20
+
           resources:
             requests:
               cpu: 100m
