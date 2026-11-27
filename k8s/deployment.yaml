@@ -17,7 +17,7 @@ spec:
     spec:
       containers:
         - name: my-web-app
-          image: YOUR_DOCKERHUB_USERNAME/my-web-app:latest
+          image: ashokvaddevalli/my-web-app:latest
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
