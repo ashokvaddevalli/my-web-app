@@ -8,6 +8,11 @@ permissions:
   contents: read
   id-token: write
 
+# Prevent overlapping builds and deployments
+concurrency:
+  group: my-web-app-eks-deployment
+  cancel-in-progress: true
+
 env:
   AWS_REGION: us-east-1
   EKS_CLUSTER_NAME: my-web-app-eks
@@ -37,6 +42,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
+          platforms: linux/arm64
           push: true
           tags: |
             ${{ env.DOCKERHUB_REPOSITORY }}:${{ steps.image.outputs.tag }}
