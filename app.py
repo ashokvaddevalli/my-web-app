@@ -9,7 +9,7 @@ def home():
     <!DOCTYPE html>
     <html>
       <head>
-        <title>My AWS ECS Application</title>
+        <title>My Application</title>
       </head>
       <body>
         <h1>Welcome to My Python Web Application!</h1>
@@ -30,7 +30,7 @@ def welcome():
     <html>
       <body>
         <h1>Hello {username}!</h1>
-        <p>Welcome to AWS ECS.</p>
+        <p>Welcome to My Application!</p>
         <a href="/">Go Back</a>
       </body>
     </html>
