@@ -62,11 +62,16 @@ jobs:
       - name: Apply Kubernetes manifests and deploy image
         run: |
           kubectl apply -f k8s/namespace.yaml
+          kubectl apply -f k8s/ingressclassparams.yaml
+          kubectl apply -f k8s/ingressclass.yaml
           kubectl apply -f k8s/deployment.yaml
           kubectl apply -f k8s/service.yaml
+          kubectl apply -f k8s/ingress.yaml
           kubectl set image deployment/my-web-app my-web-app="${DOCKERHUB_REPOSITORY}:${GITHUB_SHA}" -n my-web-app
           kubectl rollout status deployment/my-web-app -n my-web-app --timeout=5m
 
       - name: Verify deployment
         run: |
-          kubectl get deployments,pods,services -n my-web-app
+          kubectl get ingressclassparams
+          kubectl get ingressclass
+          kubectl get deployments,pods,services,ingress -n my-web-app
