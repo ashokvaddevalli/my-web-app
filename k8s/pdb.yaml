@@ -1,0 +1,10 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: my-web-app-pdb
+  namespace: my-web-app
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: my-web-app
