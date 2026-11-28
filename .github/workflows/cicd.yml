@@ -1,5 +1,4 @@
 name: Build and Deploy to Amazon EKS
-
 on:
   push:
     branches: [main]
@@ -21,6 +20,7 @@ env:
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
+
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -48,34 +48,6 @@ jobs:
             ${{ env.DOCKERHUB_REPOSITORY }}:${{ steps.image.outputs.tag }}
             ${{ env.DOCKERHUB_REPOSITORY }}:latest
 
-      
-      - name: Debug GitHub OIDC claims (temporary)
-        shell: bash
-        run: |
-          response=$(curl -sS \
-            -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com")
-
-          token=$(echo "$response" | jq -r '.value')
-
-          if [ -z "$token" ] || [ "$token" = "null" ]; then
-            echo "Could not retrieve GitHub OIDC token"
-            exit 1
-          fi
-
-          TOKEN="$token" python - <<'PY'
-          import os
-          import json
-          import base64
-
-          payload = os.environ["TOKEN"].split(".")[1]
-          payload += "=" * (-len(payload) % 4)
-          claims = json.loads(base64.urlsafe_b64decode(payload))
-
-          for key in ["iss", "aud", "sub"]:
-              print(f"{key}: {claims.get(key)}")
-          PY
-
       - name: Configure AWS credentials using GitHub OIDC
         uses: aws-actions/configure-aws-credentials@v4
         with:
@@ -95,4 +67,5 @@ jobs:
           kubectl rollout status deployment/my-web-app -n my-web-app --timeout=5m
 
       - name: Verify deployment
-        run: kubectl get deployments,pods,services -n my-web-app
+        run: |
+          kubectl get deployments,pods,services -n my-web-app
