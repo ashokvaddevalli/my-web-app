@@ -3,12 +3,16 @@ kind: Service
 metadata:
   name: my-web-app-service
   namespace: my-web-app
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-scheme: internet-facing
+    service.beta.kubernetes.io/aws-load-balancer-nlb-target-type: ip
 spec:
   type: LoadBalancer
+  loadBalancerClass: eks.amazonaws.com/nlb
   selector:
     app: my-web-app
   ports:
     - name: http
-      protocol: TCP
       port: 80
       targetPort: 5000
+      protocol: TCP
