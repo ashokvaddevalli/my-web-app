@@ -32,48 +32,13 @@ The application is exposed through an AWS Application Load Balancer (ALB) with a
 
 ## Application Architecture
 
-```mermaid
-flowchart TD
-    User[End User / Browser]
-    DNS[Amazon Route 53]
-    ALB[AWS Application Load Balancer]
-    HTTP[HTTP Listener - Port 80]
-    HTTPS[HTTPS Listener - Port 443]
-    ACM[AWS Certificate Manager]
-    Ingress[Kubernetes Ingress]
-    Service[ClusterIP Service - Port 80]
-    Pod1[Flask Pod 1 - Port 5000]
-    Pod2[Flask Pod 2 - Port 5000]
-
-    User --> DNS
-    DNS -. DNS Resolution .-> ALB
-    User --> ALB
-    ALB --> HTTP
-    ALB --> HTTPS
-    HTTP -. 301 Redirect .-> HTTPS
-    ACM -. SSL/TLS Certificate .-> HTTPS
-    HTTPS -. Routing Configuration .-> Ingress
-    Ingress -. Backend Configuration .-> Service
-    Service -. Pod Selection .-> Pod1
-    Service -. Pod Selection .-> Pod2
-    HTTPS --> Pod1
-    HTTPS --> Pod2
-```
+![AWS EKS application architecture](docs/images/application-architecture.png)
 
 The ALB uses IP target mode to forward application traffic directly to Kubernetes pod IP addresses. Kubernetes Ingress and Service resources define the routing configuration.
 
 ## CI/CD Pipeline Architecture
 
-```mermaid
-flowchart LR
-    A[GitHub Repository] --> B[GitHub Actions]
-    B --> C[Build Docker Image]
-    C --> D[Push to Docker Hub]
-    D --> E[Authenticate to AWS using OIDC]
-    E --> F[Deploy to Amazon EKS]
-    F --> G[Kubernetes Rolling Update]
-    G --> H[Deployment Verification]
-```
+![GitHub Actions CI/CD pipeline](docs/images/cicd-pipeline.png)
 
 ## Project Features
 
@@ -85,6 +50,8 @@ flowchart LR
 - Kubernetes application deployment with two replicas.
 - EKS Auto Mode infrastructure management.
 - Kubernetes rolling deployments.
+- CPU and memory requests and limits.
+- Workflow concurrency control that cancels overlapping runs.
 - Application readiness and liveness probes.
 - Application Load Balancer integration using Kubernetes Ingress.
 - ALB IP-based target registration.
@@ -99,6 +66,7 @@ flowchart LR
 my-web-app/
 ├── .github/
 │   └── workflows/
+│       └── cicd.yml
 ├── k8s/
 │   ├── namespace.yaml
 │   ├── deployment.yaml
@@ -106,6 +74,12 @@ my-web-app/
 │   ├── ingress.yaml
 │   ├── ingressclass.yaml
 │   └── ingressclassparams.yaml
+├── docs/
+│   └── images/
+│       ├── application-architecture.png
+│       └── cicd-pipeline.png
+├── .dockerignore
+├── .gitignore
 ├── app.py
 ├── Dockerfile
 ├── requirements.txt
@@ -173,6 +147,15 @@ The application is deployed using the following Kubernetes resources:
 | IngressClass | EKS Auto Mode ALB controller configuration |
 | IngressClassParams | ALB infrastructure and certificate configuration |
 
+### Container resource configuration
+
+| Resource | Request per pod | Limit per pod |
+|---|---|---|
+| CPU | 100m | 500m |
+| Memory | 128Mi | 512Mi |
+
+The container uses Python 3.12 slim and Gunicorn on port 5000. Both Kubernetes probes use `/health`.
+
 ## DNS and SSL/TLS Configuration
 
 The custom domain is registered through GoDaddy, with DNS management delegated to Amazon Route 53.
@@ -202,6 +185,8 @@ The ACM certificate is managed at the load balancer level. No SSL/TLS certificat
 
 ## Deployment Instructions
 
+Prerequisites: an existing EKS Auto Mode cluster, appropriately tagged public subnets, GitHub OIDC IAM role and EKS access entry, Docker Hub repository, Route 53 hosted zone, and an issued ACM certificate in the same region as the ALB. AWS infrastructure is configured separately; this repository does not yet provision it. For a different AWS account, replace the certificate ARN in `k8s/ingressclassparams.yaml` and configure the appropriate GitHub secrets.
+
 ### Configure Kubernetes Access
 
 ```bash
@@ -214,7 +199,7 @@ aws eks update-kubeconfig \
 
 1. Navigate to the GitHub repository.
 2. Open the Actions tab.
-3. Select the application deployment workflow.
+3. Select **Build and Deploy to Amazon EKS** (`.github/workflows/cicd.yml`).
 4. Click Run workflow.
 5. Select the main branch.
 6. Monitor the build and deployment stages.
@@ -284,7 +269,7 @@ Expected application response:
 curl -I http://app.ashokvaddevalli.xyz
 ```
 
-Expected response:
+Expected response if the ALB redirect is active (verify independently of browser HTTPS upgrades):
 
 ```text
 HTTP/1.1 301 Moved Permanently
@@ -300,14 +285,15 @@ Location: https://app.ashokvaddevalli.xyz:443/
 - HTTPS-secured public application access.
 - AWS-managed SSL/TLS certificate.
 - TLS 1.2 and TLS 1.3 security policy.
-- Kubernetes namespace isolation.
+- Kubernetes namespace-based organization (not a standalone security boundary).
 - ClusterIP service for internal application service configuration.
 - Application health checks and Kubernetes probes.
 
 ## Future Enhancements
 
 - [ ] Improve application UI and user experience.
-- [ ] Configure Kubernetes CPU and memory requests and limits.
+- [x] Configure Kubernetes CPU and memory requests and limits.
+- [ ] Verify resource utilization under load.
 - [ ] Implement Horizontal Pod Autoscaler (HPA).
 - [ ] Test automatic worker node scaling.
 - [ ] Configure Prometheus for metrics collection.
@@ -326,7 +312,7 @@ Location: https://app.ashokvaddevalli.xyz:443/
 
 This project uses AWS resources that may incur charges, including Amazon EKS, EC2 worker nodes, Application Load Balancer, public IPv4 addresses and Route 53 hosted zones.
 
-Resources should be reviewed regularly and removed when they are no longer required.
+Resources should be reviewed regularly and removed when they are no longer required. EKS control plane charges continue even when application replicas are scaled to zero. The demo URL may be unavailable when lab infrastructure is removed.
 
 ## Project Objective
 
