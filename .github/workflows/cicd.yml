@@ -1,24 +1,24 @@
-name: Build and Deploy to Amazon EKS
+
+name: Build and Deploy via Argo CD
+
 on:
   workflow_dispatch:
 
 permissions:
-  contents: read
-  id-token: write
+  contents: write
 
-# Prevent overlapping builds and deployments
+# Prevent overlapping builds
 concurrency:
   group: my-web-app-eks-deployment
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
-  AWS_REGION: us-east-1
-  EKS_CLUSTER_NAME: my-web-app-eks
   DOCKERHUB_REPOSITORY: ${{ secrets.DOCKERHUB_USERNAME }}/my-web-app
 
 jobs:
-  build-and-deploy:
+  build-and-update-manifest:
     runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
 
     steps:
       - name: Checkout source
@@ -49,36 +49,23 @@ jobs:
           tags: |
             ${{ env.DOCKERHUB_REPOSITORY }}:${{ steps.image.outputs.tag }}
             ${{ env.DOCKERHUB_REPOSITORY }}:latest
-      - name: Configure AWS credentials using GitHub OIDC
-        uses: aws-actions/configure-aws-credentials@v4
-        with:
-          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
 
-      - name: Update kubeconfig
+      - name: Update Kubernetes deployment manifest
         run: |
-          aws eks update-kubeconfig --region "$AWS_REGION" --name "$EKS_CLUSTER_NAME"
+          sed -i "s|image: ${DOCKERHUB_REPOSITORY}:.*|image: ${DOCKERHUB_REPOSITORY}:${GITHUB_SHA}|" k8s/deployment.yaml
 
-      - name: Apply Kubernetes manifests and deploy image
+          grep -F "image: ${DOCKERHUB_REPOSITORY}:${GITHUB_SHA}" k8s/deployment.yaml
+
+      - name: Commit and push manifest changes
         run: |
-          kubectl apply -f k8s/namespace.yaml
-          kubectl apply -f k8s/ingressclassparams.yaml
-          kubectl apply -f k8s/ingressclass.yaml
-          # kubectl apply -f k8s/deployment.yaml
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
-          kubectl set image -f k8s/deployment.yaml my-web-app="${DOCKERHUB_REPOSITORY}:${GITHUB_SHA}" --local -o yaml | kubectl apply -f -
+          git add k8s/deployment.yaml
 
-          kubectl apply -f k8s/service.yaml
-          kubectl apply -f k8s/ingress.yaml
-
-          # kubectl apply -f k8s/hpa.yaml
-          # kubectl apply -f k8s/pdb.yaml
-          # kubectl set image deployment/my-web-app my-web-app="${DOCKERHUB_REPOSITORY}:${GITHUB_SHA}" -n my-web-app
-
-          kubectl rollout status deployment/my-web-app -n my-web-app --timeout=10m
-
-      - name: Verify deployment
-        run: |
-          kubectl get ingressclassparams
-          kubectl get ingressclass
-          kubectl get deployments,pods,services,ingress -n my-web-app
+          if git diff --cached --quiet; then
+            echo "No manifest changes required."
+          else
+            git commit -m "GitOps: Update application image to ${GITHUB_SHA}"
+            git push origin main
+          fi
