@@ -42,7 +42,7 @@ spec:
 
       containers:
         - name: my-web-app
-          image: ashokvaddevalli/my-web-app:latest
+          image: ashokvaddevalli/my-web-app:1468830ac4c2f8bc29afcb0e3002a4effee9618d
           imagePullPolicy: Always
 
           ports:
