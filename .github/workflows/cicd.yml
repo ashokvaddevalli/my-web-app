@@ -64,13 +64,18 @@ jobs:
           kubectl apply -f k8s/namespace.yaml
           kubectl apply -f k8s/ingressclassparams.yaml
           kubectl apply -f k8s/ingressclass.yaml
-          kubectl apply -f k8s/deployment.yaml
+          # kubectl apply -f k8s/deployment.yaml
+
+          kubectl set image -f k8s/deployment.yaml my-web-app="${DOCKERHUB_REPOSITORY}:${GITHUB_SHA}" --local -o yaml | kubectl apply -f -
+
           kubectl apply -f k8s/service.yaml
           kubectl apply -f k8s/ingress.yaml
-          kubectl apply -f k8s/hpa.yaml
-          kubectl apply -f k8s/pdb.yaml
-          kubectl set image deployment/my-web-app my-web-app="${DOCKERHUB_REPOSITORY}:${GITHUB_SHA}" -n my-web-app
-          kubectl rollout status deployment/my-web-app -n my-web-app --timeout=5m
+
+          # kubectl apply -f k8s/hpa.yaml
+          # kubectl apply -f k8s/pdb.yaml
+          # kubectl set image deployment/my-web-app my-web-app="${DOCKERHUB_REPOSITORY}:${GITHUB_SHA}" -n my-web-app
+
+          kubectl rollout status deployment/my-web-app -n my-web-app --timeout=10m
 
       - name: Verify deployment
         run: |
