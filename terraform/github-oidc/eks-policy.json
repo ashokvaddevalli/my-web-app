@@ -1,0 +1,50 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListEKSResources",
+      "Effect": "Allow",
+      "Action": [
+        "eks:ListClusters",
+        "eks:ListAccessPolicies",
+        "eks:DescribeClusterVersions"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "ManageEKSCluster",
+      "Effect": "Allow",
+      "Action": [
+        "eks:CreateCluster",
+        "eks:DescribeCluster",
+        "eks:DeleteCluster",
+        "eks:UpdateClusterConfig",
+        "eks:UpdateClusterVersion",
+        "eks:DescribeUpdate",
+        "eks:ListUpdates",
+        "eks:ListAccessEntries",
+        "eks:CreateAccessEntry",
+        "eks:ListTagsForResource",
+        "eks:TagResource",
+        "eks:UntagResource"
+      ],
+      "Resource": "arn:aws:eks:us-east-1:987322498844:cluster/my-web-app-eks"
+    },
+    {
+      "Sid": "ManageEKSAccessEntries",
+      "Effect": "Allow",
+      "Action": [
+        "eks:DescribeAccessEntry",
+        "eks:UpdateAccessEntry",
+        "eks:DeleteAccessEntry",
+        "eks:AssociateAccessPolicy",
+        "eks:DisassociateAccessPolicy",
+        "eks:ListAssociatedAccessPolicies",
+        "eks:ListTagsForResource",
+        "eks:TagResource",
+        "eks:UntagResource"
+      ],
+      "Resource": "arn:aws:eks:us-east-1:987322498844:access-entry/my-web-app-eks/*"
+    }
+  ]
+}

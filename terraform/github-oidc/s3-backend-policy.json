@@ -1,0 +1,35 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ListStateBucket",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::my-web-app-terraform-state-987322498844",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": ["dev/*"]
+        }
+      }
+    },
+    {
+      "Sid": "ManageTerraformState",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject"
+      ],
+      "Resource": "arn:aws:s3:::my-web-app-terraform-state-987322498844/dev/terraform.tfstate"
+    },
+    {
+      "Sid": "ManageTerraformStateLock",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject"
+      ],
+      "Resource": "arn:aws:s3:::my-web-app-terraform-state-987322498844/dev/terraform.tfstate.tflock"
+    }
+  ]
+}
