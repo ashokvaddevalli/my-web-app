@@ -48,16 +48,27 @@
       }
     },
     {
-      "Sid": "PassEKSRoles",
+      "Sid": "PassEKSClusterRole",
       "Effect": "Allow",
       "Action": "iam:PassRole",
-      "Resource": [
-        "arn:aws:iam::987322498844:role/my-web-app-dev-eks-cluster-role",
-        "arn:aws:iam::987322498844:role/my-web-app-dev-eks-node-role"
-      ],
+      "Resource": "arn:aws:iam::987322498844:role/my-web-app-dev-eks-cluster-role",
       "Condition": {
         "StringEquals": {
           "iam:PassedToService": "eks.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "PassEKSNodeRole",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::987322498844:role/my-web-app-dev-eks-node-role",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": [
+            "eks.amazonaws.com",
+            "ec2.amazonaws.com"
+          ]
         }
       }
     },
