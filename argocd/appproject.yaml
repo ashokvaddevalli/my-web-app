@@ -1,0 +1,39 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: my-web-app-project
+  namespace: argocd
+
+spec:
+  description: AppProject for my-web-app DEV, QA and PROD environments
+
+  sourceRepos:
+    - https://github.com/ashokvaddevalli/my-web-app.git
+
+  destinations:
+    - server: https://kubernetes.default.svc
+      namespace: my-web-app-dev
+
+    - server: https://kubernetes.default.svc
+      namespace: my-web-app-qa
+
+    - server: https://kubernetes.default.svc
+      namespace: my-web-app-prod
+
+  clusterResourceWhitelist: []
+
+  namespaceResourceWhitelist:
+    - group: apps
+      kind: Deployment
+
+    - group: ""
+      kind: Service
+
+    - group: networking.k8s.io
+      kind: Ingress
+
+    - group: autoscaling
+      kind: HorizontalPodAutoscaler
+
+    - group: policy
+      kind: PodDisruptionBudget
