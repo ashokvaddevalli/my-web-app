@@ -1,0 +1,171 @@
+name: Promote Application Image
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_environment:
+        description: Select target environment
+        required: true
+        type: choice
+        options:
+          - qa
+          - prod
+      expected_image_sha:
+        description: 12-character Git SHA of the tested image
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: my-web-app-gitops
+  cancel-in-progress: false
+
+jobs:
+  promote-image:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    environment: ${{ inputs.target_environment }}
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Determine source and target environments
+        id: promotion
+        env:
+          TARGET_ENV: ${{ inputs.target_environment }}
+        run: |
+          case "$TARGET_ENV" in
+            qa)
+              SOURCE_ENV="dev"
+              ;;
+            prod)
+              SOURCE_ENV="qa"
+              ;;
+            *)
+              echo "Invalid target environment"
+              exit 1
+              ;;
+          esac
+
+          echo "source_env=$SOURCE_ENV" >> "$GITHUB_OUTPUT"
+          echo "target_env=$TARGET_ENV" >> "$GITHUB_OUTPUT"
+
+          echo "Promoting from $SOURCE_ENV to $TARGET_ENV"
+
+      - name: Read source image tag
+        id: image
+        env:
+          SOURCE_ENV: ${{ steps.promotion.outputs.source_env }}
+          EXPECTED_IMAGE_SHA: ${{ inputs.expected_image_sha }}
+        run: |
+          SOURCE_FILE="helm/my-web-app/values-${SOURCE_ENV}.yaml"
+
+          IMAGE_TAG=$(sed -n '/^image:$/,/^[^[:space:]]/s/^  tag: "\(.*\)"$/\1/p' "$SOURCE_FILE")
+
+          if [[ ! "$IMAGE_TAG" =~ ^[a-f0-9]{12}$ ]]; then
+            echo "Invalid Git SHA image tag"
+            exit 1
+          fi
+
+          if [[ ! "$EXPECTED_IMAGE_SHA" =~ ^[a-f0-9]{12}$ ]]; then
+            echo "Invalid expected image SHA"
+            exit 1
+          fi
+
+          if [[ "$IMAGE_TAG" != "$EXPECTED_IMAGE_SHA" ]]; then
+            echo "Image SHA mismatch. Promotion rejected."
+            echo "Source image: $IMAGE_TAG"
+            echo "Expected image: $EXPECTED_IMAGE_SHA"
+            exit 1
+          fi
+
+          echo "Image SHA validation passed"
+
+          echo "tag=$IMAGE_TAG" >> "$GITHUB_OUTPUT"
+          echo "Image selected for promotion: $IMAGE_TAG"
+
+      - name: Verify Docker Hub image availability
+        env:
+          IMAGE_TAG: ${{ steps.image.outputs.tag }}
+        run: |
+          IMAGE="ashokvaddevalli/my-web-app:${IMAGE_TAG}"
+
+          echo "Verifying Docker image: $IMAGE"
+
+          if ! docker manifest inspect "$IMAGE" > /dev/null; then
+            echo "Docker image verification failed."
+            exit 1
+          fi
+
+          echo "Docker image verification passed."
+
+      - name: Update target environment image tag
+        env:
+          TARGET_ENV: ${{ steps.promotion.outputs.target_env }}
+          IMAGE_TAG: ${{ steps.image.outputs.tag }}
+        run: |
+          TARGET_FILE="helm/my-web-app/values-${TARGET_ENV}.yaml"
+
+          sed -i '/^image:$/,/^[^[:space:]]/s/^  tag:.*/  tag: "'"${IMAGE_TAG}"'"/' "$TARGET_FILE"
+
+          grep -F "  tag: \"${IMAGE_TAG}\"" "$TARGET_FILE"
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: 'v4.3.2'
+
+      - name: Validate target Helm chart
+        env:
+          TARGET_ENV: ${{ steps.promotion.outputs.target_env }}
+          IMAGE_TAG: ${{ steps.image.outputs.tag }}
+        run: |
+          CHART="helm/my-web-app"
+          VALUES_FILE="$CHART/values-${TARGET_ENV}.yaml"
+          RELEASE_NAME="my-web-app-${TARGET_ENV}"
+          NAMESPACE="my-web-app-${TARGET_ENV}"
+          EXPECTED_IMAGE="ashokvaddevalli/my-web-app:${IMAGE_TAG}"
+
+          echo "Validating Helm chart for $TARGET_ENV"
+
+          helm lint "$CHART" -f "$VALUES_FILE" --strict
+
+          helm template "$RELEASE_NAME" "$CHART" \
+            --namespace "$NAMESPACE" \
+            -f "$VALUES_FILE" \
+            --show-only templates/deployment.yaml \
+            > /tmp/rendered-deployment.yaml
+
+          echo "Verifying rendered Docker image"
+
+          if ! grep -F "image: $EXPECTED_IMAGE" /tmp/rendered-deployment.yaml; then
+            echo "Rendered image does not match expected image."
+            exit 1
+          fi
+
+          echo "Helm validation passed."
+
+      - name: Commit and push promotion
+        env:
+          SOURCE_ENV: ${{ steps.promotion.outputs.source_env }}
+          TARGET_ENV: ${{ steps.promotion.outputs.target_env }}
+          IMAGE_TAG: ${{ steps.image.outputs.tag }}
+        run: |
+          TARGET_FILE="helm/my-web-app/values-${TARGET_ENV}.yaml"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add "$TARGET_FILE"
+
+          if git diff --cached --quiet; then
+            echo "Target environment already uses this image."
+          else
+            git commit -m "GitOps: Promote ${IMAGE_TAG} from ${SOURCE_ENV} to ${TARGET_ENV}"
+            git push origin main
+          fi

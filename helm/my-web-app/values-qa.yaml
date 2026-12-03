@@ -20,3 +20,6 @@ autoscaling:
 
 pdb:
   enabled: false
+
+image:
+  tag: "7e1206dee707"

@@ -2,7 +2,7 @@ replicaCount: 2
 
 image:
   repository: ashokvaddevalli/my-web-app
-  tag: "7e1206dee707b326da1d433343924a4f163bd705"
+  tag: "7e1206dee707"
   pullPolicy: Always
 
 containerPort: 5000
