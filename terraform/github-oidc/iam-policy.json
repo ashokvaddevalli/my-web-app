@@ -80,6 +80,15 @@
         "iam:ListRoleTags"
       ],
       "Resource": "arn:aws:iam::987322498844:role/GitHubActions-EKS-Deploy-Role"
+    },
+    {
+      "Sid": "ReadPlatformBootstrapRole",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetRole",
+        "iam:ListRoleTags"
+      ],
+      "Resource": "arn:aws:iam::987322498844:role/GitHubActions-Platform-Bootstrap-Role"
     }
   ]
 }

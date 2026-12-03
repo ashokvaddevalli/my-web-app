@@ -1,0 +1,3 @@
+
+# Enforce Linux line endings for shell scripts
+*.sh text eol=lf

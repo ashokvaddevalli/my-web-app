@@ -1,0 +1,190 @@
+name: Platform Bootstrap
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: terraform-dev-infrastructure
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  EKS_CLUSTER_NAME: my-web-app-eks
+  ARGOCD_NAMESPACE: argocd
+  AWS_PAGER: ""
+
+jobs:
+  bootstrap:
+    name: Bootstrap EKS Platform
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.PLATFORM_BOOTSTRAP_AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: platform-bootstrap
+          role-duration-seconds: 3600
+
+      - name: Verify AWS identity
+        run: aws sts get-caller-identity
+
+      - name: Determine EKS Kubernetes version
+        id: eks-version
+        shell: bash
+        run: |
+          VERSION=$(aws eks describe-cluster \
+            --name "$EKS_CLUSTER_NAME" \
+            --region "$AWS_REGION" \
+            --query 'cluster.version' \
+            --output text)
+
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: Invalid Kubernetes version: $VERSION"
+            exit 1
+          fi
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Install kubectl
+        shell: bash
+        env:
+          K8S_VERSION: ${{ steps.eks-version.outputs.version }}
+        run: |
+          KUBECTL_VERSION=$(curl -fsSL \
+            "https://dl.k8s.io/release/stable-${K8S_VERSION}.txt")
+
+          BASE_URL="https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64"
+
+          curl -fsSLO "$BASE_URL/kubectl"
+          curl -fsSLO "$BASE_URL/kubectl.sha256"
+
+          echo "$(cat kubectl.sha256)  kubectl" | sha256sum --check
+
+          sudo install -m 0755 kubectl /usr/local/bin/kubectl
+
+          rm -f kubectl kubectl.sha256
+
+          kubectl version --client
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v4.3.2
+
+      - name: Verify CLI tools
+        run: |
+          aws --version
+          kubectl version --client
+          helm version
+          python3 --version
+          curl --version
+
+      - name: Validate Bash scripts
+        shell: bash
+        run: |
+          for script in platform/scripts/*.sh; do
+            bash -n "$script"
+            echo "$script: PASSED"
+          done
+
+      - name: Verify EKS cluster
+        timeout-minutes: 15
+        run: bash platform/scripts/verify-eks.sh
+
+      - name: Install Argo CD
+        timeout-minutes: 30
+        run: bash platform/scripts/install-argocd.sh
+
+      - name: Refresh AWS credentials before platform configuration
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.PLATFORM_BOOTSTRAP_AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: platform-configuration
+          role-duration-seconds: 3600
+          unset-current-credentials: true
+
+      - name: Configure Kubernetes platform
+        timeout-minutes: 40
+        run: bash platform/scripts/configure-platform.sh
+
+      - name: Refresh AWS credentials before DNS configuration
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.PLATFORM_BOOTSTRAP_AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: platform-dns
+          role-duration-seconds: 3600
+          unset-current-credentials: true
+
+      - name: Configure Route53 DNS
+        timeout-minutes: 30
+        run: bash platform/scripts/configure-dns.sh
+
+      - name: Refresh AWS credentials before application verification
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.PLATFORM_BOOTSTRAP_AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          role-session-name: platform-verification
+          role-duration-seconds: 3600
+          unset-current-credentials: true
+
+      - name: Verify application health
+        timeout-minutes: 30
+        run: bash platform/scripts/verify-applications.sh
+
+      - name: Platform bootstrap summary
+        run: |
+          {
+            echo "## Platform Bootstrap Completed"
+            echo ""
+            echo "| Component | Status |"
+            echo "|---|---|"
+            echo "| EKS cluster | Verified |"
+            echo "| Argo CD | Installed |"
+            echo "| ApplicationSet | Configured |"
+            echo "| Shared ALB | Configured |"
+            echo "| Route53 DNS | Configured |"
+            echo "| DEV application | Healthy |"
+            echo "| QA application | Healthy |"
+            echo "| PROD application | Manual sync required |"
+            echo ""
+            echo "### Application URLs"
+            echo "- DEV: https://dev.ashokvaddevalli.xyz"
+            echo "- QA: https://qa.ashokvaddevalli.xyz"
+            echo "- PROD: https://app.ashokvaddevalli.xyz"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Bootstrap failure diagnostics
+        if: failure()
+        timeout-minutes: 3
+        run: |
+          echo "Platform bootstrap failed."
+
+          kubectl get nodes \
+            --request-timeout=10s -o wide || true
+
+          kubectl get pods -A \
+            --request-timeout=10s || true
+
+          kubectl get applications.argoproj.io -n argocd \
+            --request-timeout=10s || true
+
+          kubectl get ingress -A \
+            --request-timeout=10s || true
+
+          kubectl get events -A \
+            --request-timeout=10s \
+            --sort-by=.metadata.creationTimestamp || true

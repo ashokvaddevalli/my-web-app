@@ -37,3 +37,27 @@ resource "aws_eks_access_policy_association" "root_admin" {
     type = "cluster"
   }
 }
+
+# Reference existing platform bootstrap IAM role
+data "aws_iam_role" "platform_bootstrap" {
+  name = "GitHubActions-Platform-Bootstrap-Role"
+}
+
+# EKS access entry for platform bootstrap automation
+resource "aws_eks_access_entry" "platform_bootstrap" {
+  cluster_name  = module.eks.cluster_name
+  principal_arn = data.aws_iam_role.platform_bootstrap.arn
+  type          = "STANDARD"
+}
+
+# Grant Kubernetes cluster administration permissions
+resource "aws_eks_access_policy_association" "platform_bootstrap" {
+  cluster_name  = module.eks.cluster_name
+  principal_arn = aws_eks_access_entry.platform_bootstrap.principal_arn
+
+  policy_arn = "arn:aws:eks::aws:cluster-access-policy/AmazonEKSClusterAdminPolicy"
+
+  access_scope {
+    type = "cluster"
+  }
+}
