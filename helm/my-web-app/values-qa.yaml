@@ -22,4 +22,4 @@ pdb:
   enabled: false
 
 image:
-  tag: "7e1206dee707"
+  tag: "d10cac3afced"
