@@ -6,6 +6,11 @@ spec:
   scheme: internet-facing
   ipAddressType: ipv4
   targetType: ip
+
+  group:
+    name: my-web-app-shared
+
   certificateARNs:
-    - arn:aws:acm:us-east-1:987322498844:certificate/54c352b6-d25c-40d5-9776-005b224aa299
+    - arn:aws:acm:us-east-1:987322498844:certificate/ae096dd0-4f90-406e-a110-8877e8c04e73
+
   sslPolicy: ELBSecurityPolicy-TLS13-1-2-2021-06

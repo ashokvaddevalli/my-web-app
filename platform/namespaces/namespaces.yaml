@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: my-web-app-dev
+  labels:
+    environment: dev
+    app.kubernetes.io/part-of: my-web-app
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: my-web-app-qa
+  labels:
+    environment: qa
+    app.kubernetes.io/part-of: my-web-app
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: my-web-app-prod
+  labels:
+    environment: prod
+    app.kubernetes.io/part-of: my-web-app
