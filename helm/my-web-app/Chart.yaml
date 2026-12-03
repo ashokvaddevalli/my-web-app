@@ -1,0 +1,6 @@
+apiVersion: v2
+name: my-web-app
+description: Helm chart for Python Flask application on Amazon EKS
+type: application
+version: 0.1.0
+appVersion: "1.0.0"

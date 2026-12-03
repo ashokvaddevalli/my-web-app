@@ -1,0 +1,22 @@
+replicaCount: 3
+
+ingress:
+  enabled: true
+  host: app.ashokvaddevalli.xyz
+
+resources:
+  requests:
+    cpu: 200m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 512Mi
+
+topologySpread:
+  enabled: true
+
+autoscaling:
+  enabled: false
+
+pdb:
+  enabled: false
