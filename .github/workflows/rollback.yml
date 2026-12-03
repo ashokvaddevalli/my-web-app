@@ -90,8 +90,7 @@ jobs:
             --show-only templates/deployment.yaml \
             > /tmp/rendered-deployment.yaml
 
-          grep -F "image: $IMAGE_REPOSITORY:$IMAGE_TAG" \
-            /tmp/rendered-deployment.yaml
+          sed "s/^[[:space:]]*//" /tmp/rendered-deployment.yaml | grep -Fx "image: \"$IMAGE_REPOSITORY:$IMAGE_TAG\""
 
       - name: Commit and push rollback
         run: |
