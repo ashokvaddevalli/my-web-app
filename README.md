@@ -2,27 +2,32 @@
 
 ## Project Overview
 
-This project demonstrates an end-to-end DevOps implementation for a Python Flask web application deployed on Amazon Elastic Kubernetes Service (EKS) using EKS Auto Mode.
+This project demonstrates an end-to-end DevOps implementation for a Python Flask application on Amazon EKS Auto Mode. Reusable Terraform modules provision infrastructure; GitHub Actions automates infrastructure, platform bootstrap, image builds, promotion and rollback. Helm packages the application, and Argo CD AppProject and ApplicationSet manage DEV, QA and PROD in separate namespaces on one cluster.
 
-AWS infrastructure is provisioned using reusable Terraform modules and a GitHub Actions infrastructure workflow. The application is containerized using Docker, published to Docker Hub, and deployed through Argo CD GitOps. GitHub Actions builds the image and commits its SHA tag to Git; Argo CD reconciles Kubernetes with that desired state.
+A shared internet-facing ALB routes requests by hostname, with Route 53 DNS and an ACM wildcard TLS certificate.
 
-The application is exposed through an AWS Application Load Balancer (ALB) with a custom domain managed by Amazon Route 53 and secured using an AWS Certificate Manager (ACM) SSL/TLS certificate.
+**Lab status (December 3, 2026):** Infrastructure destroyed and major regional chargeable resources verified absent. The URLs below are deployment targets, not currently live endpoints.
 
-**Application URL:** https://app.ashokvaddevalli.xyz
+| Environment | URL | Desired replicas | Sync policy |
+|---|---|---:|---|
+| DEV | https://dev.ashokvaddevalli.xyz | 1 | Automatic, self-heal |
+| QA | https://qa.ashokvaddevalli.xyz | 2 | Automatic, self-heal |
+| PROD | https://app.ashokvaddevalli.xyz | 3 | Manual |
 
 ## Current Implementation Status
 
 | Capability | Status |
 |---|---|
-| Terraform VPC, IAM and EKS automation | Implemented; create, destroy and recreate tested |
-| GitHub Actions application CI and Argo CD CD | Implemented and tested |
-| ALB, Route 53, ACM and HTTPS | Working at last verification |
-| Fixed replicas and multi-AZ topology constraints | Active; two pods on separate nodes/subnets verified |
-| Argo CD auto-sync and self-healing | Active and tested |
-| Git-based rollback | Tested successfully |
-| HPA, PDB and planned node maintenance | Previously tested; HPA/PDB deferred in current deployment |
-| Prometheus and Grafana | Previously installed and tested; not currently deployed |
-| Dashboard rollback, automatic pruning, Rancher, Loki and alerting | Skipped or deferred |
+| Terraform VPC, IAM, EKS and access automation | Apply and destroy tested; latest destroy removed 28 resources |
+| Helm and multi-environment GitOps | Implemented; all three environments deployed and HTTPS health verified |
+| Platform Bootstrap | Successful repeat execution in 2m 26s after redirect fix; clean corrected bootstrap retest pending |
+| Application CI | Multi-architecture image build and DEV Git update tested |
+| QA/PROD promotion | Git updates tested; new-image live promotion sequence skipped |
+| Shared ALB, Route 53 and wildcard ACM | Verified before teardown |
+| Git-based rollback | Earlier single-environment Git revert tested; dedicated rollback workflow failed on missing short tag; fix deferred |
+| HPA, PDB, node scaling and maintenance | Previously tested; HPA/PDB disabled in latest Helm environments |
+| Prometheus and Grafana | Previously tested; advanced observability deferred |
+| Infrastructure cleanup | Completed; regional resource checks passed |
 
 ## Technologies Used
 
@@ -37,6 +42,8 @@ The application is exposed through an AWS Application Load Balancer (ALB) with a
 | Terraform | Infrastructure as code |
 | Amazon S3 | Versioned remote Terraform state and native lockfile |
 | Argo CD | GitOps continuous delivery |
+| Helm | Reusable application packaging and Argo CD installation |
+| Bash | Platform bootstrap and health verification |
 | Prometheus and Grafana | Previously tested Kubernetes monitoring |
 | AWS IAM and OIDC | Secure pipeline authentication |
 | Amazon EKS Auto Mode | Kubernetes cluster and infrastructure management |
@@ -51,37 +58,56 @@ The application is exposed through an AWS Application Load Balancer (ALB) with a
 
 ## Application Architecture
 
-![AWS EKS application architecture](docs/images/application-architecture.png)
+```mermaid
+flowchart TD
+    User[Internet users] --> DNS[Route 53: dev, qa, app]
+    DNS --> ALB[Shared ALB: HTTP redirect and ACM TLS]
+    subgraph EKS[EKS Auto Mode - one cluster]
+        DEV[DEV namespace: Ingress, Service, 1 pod]
+        QA[QA namespace: Ingress, Service, 2 pods]
+        PROD[PROD namespace: Ingress, Service, 3 pods]
+        Argo[Argo CD AppProject and ApplicationSet]
+        Argo -->|Auto sync| DEV
+        Argo -->|Auto sync| QA
+        Argo -->|Manual sync| PROD
+    end
+    ALB --> DEV
+    ALB --> QA
+    ALB --> PROD
+```
 
-The ALB uses IP target mode to forward application traffic directly to Kubernetes pod IP addresses. Kubernetes Ingress and Service resources define the routing configuration.
+The ALB uses IP targets to route traffic directly to pod IPs. All six application pods ran on two worker nodes during the final deployment test. The namespaces share infrastructure; they are not independent production security boundaries.
 
 ## CI/CD Pipeline Architecture
 
-![GitHub Actions CI/CD pipeline](docs/images/cicd-pipeline.png)
-
-The existing PNG diagrams illustrate the original architecture and have not been regenerated. The following diagram represents the current GitOps implementation.
-
 ```mermaid
 flowchart TD
-    Git[GitHub repository] --> Infra[Terraform GitHub Actions workflow]
-    Infra -->|OIDC| AWS[VPC, IAM, EKS Auto Mode]
-    Infra --> State[S3 remote state and lockfile]
-    Git --> CI[Application GitHub Actions workflow]
-    CI --> Hub[Docker Hub SHA-tagged image]
-    CI -->|Commit image tag| Git
-    Git --> Argo[Argo CD auto-sync and self-heal]
-    Argo --> EKS[Kubernetes Deployment]
-    AWS --> EKS
-    Hub -->|Image pull| EKS
-    User[User] --> DNS[Route 53]
-    DNS --> ALB[ALB with ACM TLS]
-    ALB --> EKS
+    Git[GitHub main] --> TF[Terraform workflow]
+    TF -->|OIDC| AWS[VPC, IAM, EKS]
+    TF --> State[S3 remote state and lockfile]
+    AWS --> Boot[Platform Bootstrap workflow]
+    Boot --> Argo[Argo CD and platform configuration]
+    Git --> CI[Build and Deploy to DEV]
+    CI --> Hub[Docker Hub: short SHA and latest]
+    CI --> Dev[DEV Helm values]
+    Dev -->|Promote same tag| QA[QA Helm values]
+    QA -->|Approval and promotion| Prod[PROD Helm values]
+    Dev --> Argo
+    QA --> Argo
+    Prod --> Argo
+    Hub -->|Image pull| EKS[Application workloads]
+    Argo --> EKS
+    Rollback[Rollback workflow] -->|Validated historical tag| Dev
 ```
+
+The existing PNG diagrams in `docs/images/` describe the earlier single-environment architecture and have not been regenerated. The Mermaid diagrams above describe the latest design; the dedicated rollback path is implemented but not yet successfully exercised.
 
 ## Project Features
 
-- Separate Terraform infrastructure automation and GitOps application delivery workflows.
-- Argo CD automatic synchronization, self-healing and Git-based rollback.
+- Separate Terraform, Platform Bootstrap, application CI, promotion and rollback workflows.
+- Reusable Helm chart with environment-specific values and shared ALB.
+- AppProject restrictions and ApplicationSet-generated applications; PROD manual sync.
+- DEV/QA automatic synchronization and self-healing; Git-based rollback design.
 - Manual workflow execution using workflow_dispatch.
 - Multi-architecture Docker image builds supporting AMD64 and ARM64.
 - Docker image versioning using Git commit SHA and latest tags.
@@ -108,10 +134,14 @@ flowchart TD
 
 ```text
 my-web-app/
+├── .gitattributes
 ├── .github/
 │   └── workflows/
 │       ├── cicd.yml
-│       └── terraform.yml
+│       ├── terraform.yml
+│       ├── platform-bootstrap.yml
+│       ├── promote.yml
+│       └── rollback.yml
 ├── terraform/
 │   ├── bootstrap/
 │   ├── environments/dev/
@@ -120,6 +150,26 @@ my-web-app/
 │   │   ├── iam/
 │   │   └── eks/
 │   └── github-oidc/
+├── helm/my-web-app/
+│   ├── Chart.yaml
+│   ├── values.yaml
+│   ├── values-dev.yaml
+│   ├── values-qa.yaml
+│   ├── values-prod.yaml
+│   └── templates/
+├── argocd/
+│   ├── application.yaml (legacy)
+│   ├── appproject.yaml
+│   └── applicationset.yaml
+├── platform/
+│   ├── argocd/values.yaml
+│   ├── namespaces/namespaces.yaml
+│   └── scripts/
+│       ├── verify-eks.sh
+│       ├── install-argocd.sh
+│       ├── configure-platform.sh
+│       ├── configure-dns.sh
+│       └── verify-applications.sh
 ├── monitoring/
 │   └── prometheus/
 │       └── values.yaml
@@ -151,8 +201,8 @@ my-web-app/
 | AWS Region | us-east-1 |
 | EKS Cluster | my-web-app-eks |
 | Cluster Mode | EKS Auto Mode |
-| Kubernetes Namespace | my-web-app |
-| Application Replicas | 2 fixed (current); 2–5 previously tested with HPA |
+| Kubernetes Namespaces | my-web-app-dev, my-web-app-qa, my-web-app-prod |
+| Application Replicas | DEV 1, QA 2, PROD 3; 2–5 previously tested with HPA |
 | HPA CPU Target | 50% (deferred) |
 | NodePools | system, general-purpose |
 | Current VPC Availability Zones | us-east-1a and us-east-1b |
@@ -160,7 +210,7 @@ my-web-app/
 | Public subnets | 10.0.1.0/24, 10.0.2.0/24 |
 | Private subnets | 10.0.11.0/24, 10.0.12.0/24 (isolated, no NAT) |
 | Pod Disruption Budget | maxUnavailable: 1 (deferred) |
-| Load Balancer | Application Load Balancer |
+| Load Balancer | One shared Application Load Balancer |
 | Load Balancer Scheme | Internet-facing |
 | Target Type | IP |
 | Ingress Class | alb |
@@ -183,79 +233,78 @@ Terraform uses reusable VPC, IAM and EKS modules under `terraform/modules/`, wit
 
 The infrastructure workflow `.github/workflows/terraform.yml` supports manual `plan`, `apply` and `destroy`. Apply requires `APPLY`; destroy requires `DESTROY`. It checks formatting, initializes and validates Terraform, creates a saved plan and applies that plan in the same run. Confirmation is not an independent approval gate.
 
-A full destroy of 26 managed resources and subsequent recreation were tested. The recreation initially encountered an IAM PassRole error, resolved by allowing the node role to be passed to the required EKS/EC2 services. The final cluster became active and application workloads were successfully deployed.
+An earlier full destroy of 26 managed resources and subsequent recreation were tested. The latest configuration adds two bootstrap-role EKS access resources, bringing the total to 28. The latest apply and destroy succeeded. The recreation initially encountered an IAM PassRole error, resolved by allowing the node role to be passed to the required EKS/EC2 services. The final cluster became active and application workloads were successfully deployed before teardown.
+
+## Platform Bootstrap Automation
+
+The manually triggered `.github/workflows/platform-bootstrap.yml` workflow runs on main, uses a dedicated OIDC role, shares the infrastructure concurrency group and has a 180-minute job timeout. It installs a compatible kubectl and pinned Helm version (v4.3.2 in the lab), validates Bash syntax and runs five scripts in order:
+
+| Script | Responsibility |
+|---|---|
+| `verify-eks.sh` | Verify cluster readiness, kubeconfig and Kubernetes permissions |
+| `install-argocd.sh` | Helm upgrade/install Argo CD; wait for CRDs and component rollouts |
+| `configure-platform.sh` | Apply namespaces, IngressClassParams, IngressClass, AppProject and ApplicationSet; verify sync policies and DEV/QA readiness |
+| `configure-dns.sh` | Discover shared ALB, UPSERT three Route 53 A aliases, wait for INSYNC and verify records |
+| `verify-applications.sh` | Verify DNS, rollouts, HTTPS redirects, TLS, homepages and JSON health responses; defer PROD workload checks |
+
+Scripts use strict Bash mode, bounded waits and LF line endings. The workflow refreshes AWS credentials between major phases and collects diagnostics on failure. Helm upgrade/install, kubectl apply and Route 53 UPSERT support repeat execution.
+
+The first live run failed after 14m 41s because the ALB returned `https://dev.ashokvaddevalli.xyz:443/` rather than the exact expected URL without the port. Commit `89ba546` corrected validation to accept both forms while retaining HTTPS and hostname checks. Local verification passed; the subsequent complete workflow passed in 2m 26s, including health verification in 9s. This validates repeat execution, not a clean installation of the corrected workflow from scratch.
 
 ## GitHub Actions Application CI Workflow
 
-The current `.github/workflows/cicd.yml` workflow is **Build and Deploy via Argo CD**:
+`.github/workflows/cicd.yml` (**Build and Deploy to DEV**) runs manually on main, builds AMD64 and ARM64 images with QEMU/Buildx, publishes `latest` and a 12-character Git SHA tag to Docker Hub, and commits the tag to `helm/my-web-app/values-dev.yaml`. Argo CD handles deployment; CI does not authenticate to AWS or execute kubectl.
 
-1. Manually trigger the workflow on `main`.
-2. Checkout source and use `GITHUB_SHA` as the image tag.
-3. Configure QEMU and Docker Buildx.
-4. Authenticate to Docker Hub and build/push AMD64 and ARM64 images with SHA and latest tags.
-5. Update `k8s/deployment.yaml` with the SHA-tagged image.
-6. Commit and push the manifest using the GitHub Actions bot and `contents: write` permission.
-7. Argo CD detects the Git change and synchronizes the cluster automatically.
+### Promotion and rollback
 
-The application workflow no longer authenticates to AWS or executes kubectl. The infrastructure workflow remains separate. Direct pushes to main are a lab choice; production should use appropriate branch protections and approval processes.
+- `promote.yml` promotes the same image tag DEV → QA → PROD, checks the source tag and registry manifest, validates Helm lint/render output and commits the target values file. GitHub environments are used for approval configuration, with PROD intended to require review. PROD also requires manual Argo CD sync.
+- `rollback.yml` validates the requested environment and 12-character tag, checks the registry, updates the target values file and validates Helm before committing.
+- Image `d10cac3afced` was built and promoted in Git to all three environments; all three were deployed and healthy. A new-image live promotion sequence was skipped.
+- The dedicated DEV rollback attempt to `7e1206dee707` failed at registry validation. The historical image was published as `7e1206dee707b326da1d433343924a4f163bd705`. No Git changes were committed. Supporting both full and short SHA tags or adding a verified short alias is deferred. The earlier Git-revert rollback test remains valid historical evidence.
+
+Short SHA tags are convenient but mutable unless registry protections are enforced. Production should prefer immutable digests, protected branches and independent approvals. Git promotion success alone does not prove a successful live deployment.
 
 ### GitHub Secrets and Variables
 
 | Name | Type | Purpose |
 |---|---|---|
 | DOCKERHUB_USERNAME | Secret | Docker Hub username |
-| DOCKERHUB_TOKEN | Secret | Docker Hub access token |
-| AWS_ROLE_ARN | Secret | Legacy direct application deployment role; not used by current CI |
-| TERRAFORM_AWS_ROLE_ARN | Variable | Infrastructure OIDC role ARN |
+| DOCKERHUB_TOKEN | Secret | Docker Hub token |
+| AWS_ROLE_ARN | Secret | Legacy direct deployment role; unused by current CI |
+| TERRAFORM_AWS_ROLE_ARN | Variable | Infrastructure OIDC role |
+| PLATFORM_BOOTSTRAP_AWS_ROLE_ARN | Variable | Platform bootstrap OIDC role |
 | AWS_REGION | Variable | us-east-1 |
 | TF_VERSION | Variable | Terraform version (lab: 1.17.2) |
 
 ## Argo CD GitOps
 
-Argo CD v3.6.3 was installed in the `argocd` namespace using the standard non-HA installation. All seven component pods were running; dashboard access uses local port forwarding without an additional load balancer.
+Argo CD v3.6.4 was installed via Helm chart 10.20.4 in `argocd`, using a non-HA lab configuration with ClusterIP access. Application controller, repository server, server, Redis and ApplicationSet controller are enabled; Dex and notifications are disabled.
 
-| Component | Purpose |
+| Setting | Value |
 |---|---|
-| Application controller | Compare desired and live state; reconcile resources |
-| Repository server | Retrieve and render Git manifests |
-| Server | API and dashboard |
-| Redis | Cache |
-| Dex | Authentication integration |
-| ApplicationSet controller | Generate applications (not exercised) |
-| Notifications controller | Notifications (not configured) |
-
-| Application setting | Value |
-|---|---|
-| Name / Project | my-web-app / default |
+| Project | my-web-app-project |
+| ApplicationSet | my-web-app-appset |
+| Applications | my-web-app-dev, my-web-app-qa, my-web-app-prod |
 | Repository | https://github.com/ashokvaddevalli/my-web-app.git |
-| Revision / Path | main / k8s |
-| Destination | https://kubernetes.default.svc |
-| Namespace | my-web-app |
-| Directory exclude | `{hpa.yaml,pdb.yaml}` |
-| Auto-sync / Self-heal | Enabled / Enabled |
+| Revision / path | main / helm/my-web-app |
+| Values | values-dev.yaml, values-qa.yaml, values-prod.yaml |
+| Destination | In-cluster API; environment-specific namespace |
+| DEV/QA | Auto-sync and self-heal enabled |
+| PROD | Manual sync; self-heal disabled |
 | Prune | Disabled |
+| Preserve resources on ApplicationSet deletion | Enabled |
 
-The existing resources were adopted through manual synchronization after reviewing tracking annotation differences. The initial deployment revision remained unchanged. Subsequent CI runs updated Git and Argo CD deployed the new image without direct CI access to Kubernetes.
+The AppProject restricts source repositories, destinations and permitted namespaced resource kinds. Namespaces and cluster-scoped ingress configuration are applied separately. Legacy `argocd/application.yaml` and plain Kubernetes manifests are retained for reference; do not apply entire legacy directories alongside the Helm deployment.
 
 ### GitOps validation
 
-| Test | Observed result |
-|---|---|
-| Automated image deployment | SHA `7e1206d...` deployed; two pods running; HTTPS health endpoint healthy |
-| Self-healing | Manual scale to one replica; Argo CD restored two |
-| Git rollback | Reverted image commit `dc89627` with commit `8612b63`; previous SHA `1468830...` restored |
-| Rollback health | Two running pods, zero restarts, healthy HTTPS endpoint |
-| Dashboard rollback | Discussed, not performed |
-
-Git-based rollback maintains Git as the source of truth and does not require a new image build. Dashboard rollback requires disabling auto-sync and reconciling Git before re-enabling it. Git polling can introduce a short detection delay; webhooks were not configured.
+Earlier single-environment tests verified automated image deployment, self-healing (manual scale from two to one, restored to two), and Git revert (`dc89627` reverted by `8612b63`) with healthy HTTPS. Latest multi-environment tests verified DEV/QA Synced and Healthy, successful bootstrap rerun, and manual PROD deployment with three Ready pods and HTTP 200. Dedicated rollback and new-image live promotion remain incomplete.
 
 ```bash
-kubectl get application my-web-app -n argocd
-kubectl get application my-web-app -n argocd -o jsonpath='{.spec.syncPolicy}'; echo
-kubectl get deployment my-web-app -n my-web-app -o jsonpath='{.spec.template.spec.containers[0].image}'; echo
+kubectl get applications -n argocd
+kubectl get applicationsets -n argocd
+kubectl get application my-web-app-prod -n argocd -o jsonpath='{.spec.syncPolicy.automated.enabled}'; echo
 ```
-
-The Application was created through the dashboard; its declarative YAML and installation automation have not yet been committed. Preserve these before destroying the cluster.
 
 ## Kubernetes Deployment
 
@@ -274,16 +323,17 @@ The application is deployed using the following Kubernetes resources:
 
 ### Container resource configuration
 
-| Resource | Request per pod | Limit per pod |
+| Environment | CPU request / limit | Memory request / limit |
 |---|---|---|
-| CPU | 100m | 500m |
-| Memory | 128Mi | 512Mi |
+| DEV | 100m / 250m | 128Mi / 256Mi |
+| QA | 100m / 500m | 128Mi / 512Mi |
+| PROD | 200m / 1000m | 256Mi / 512Mi |
 
 The container uses Python 3.12 slim and Gunicorn on port 5000. Both Kubernetes probes use `/health`.
 
 ## Autoscaling and High Availability
 
-The following HPA, PDB and maintenance results are from the earlier cluster. The current deployment specifies `replicas: 2`, retains topology spread constraints and excludes HPA/PDB from Argo CD. Historical node counts and Availability Zones below do not describe the recreated cluster.
+The following HPA, PDB and maintenance results are from the earlier cluster. The latest Helm deployment specifies 1/2/3 replicas for DEV/QA/PROD, enables topology spread for QA/PROD and disables HPA/PDB in all three environments. Historical node counts and Availability Zones below do not describe the recreated cluster.
 
 ### Horizontal Pod Autoscaler (HPA)
 
@@ -401,9 +451,9 @@ The instance Operator metadata confirmed `Managed: true`, `Principal: eks.amazon
 
 The custom domain is registered through GoDaddy, with DNS management delegated to Amazon Route 53.
 
-An A Alias record points the application subdomain to the AWS Application Load Balancer.
+Three A Alias records (dev, qa, app) point to the shared AWS Application Load Balancer. Bootstrap updates these records after recreation.
 
-AWS Certificate Manager provides a public SSL/TLS certificate validated through a DNS CNAME record.
+AWS Certificate Manager provides a DNS-validated wildcard certificate for `*.ashokvaddevalli.xyz`. It covers the three first-level subdomains, not the apex or nested subdomains.
 
 ### Traffic Configuration
 
@@ -426,109 +476,69 @@ The ACM certificate is managed at the load balancer level. No SSL/TLS certificat
 
 ## Deployment Instructions
 
-Prerequisites: AWS account, Terraform, AWS CLI, kubectl, Docker Hub repository, GitHub OIDC provider and infrastructure IAM role, GitHub secrets/variables, Route 53 hosted zone and issued ACM certificate. Adapt account-specific backend settings, IAM ARNs and certificate ARN for a different account.
+Prerequisites: AWS account, AWS CLI, Terraform, kubectl, Docker Hub repository, separately bootstrapped S3 backend, GitHub OIDC provider and Terraform/bootstrap IAM roles, GitHub secrets/variables, Route 53 hosted zone and issued wildcard ACM certificate. Adapt account-specific configuration before reuse. Ensure all environment image tags exist in the registry.
 
-1. Bootstrap the S3 state bucket separately using `terraform/bootstrap/` and retain its local state securely.
-2. Run **Terraform Infrastructure CI/CD** on main with `plan`, then `apply` and confirmation `APPLY`.
-3. Configure local Kubernetes access:
+1. Run **Terraform Infrastructure CI/CD** on main with `plan`, then `apply` and confirmation `APPLY`.
+2. Verify EKS is ACTIVE and configure local access:
 
 ```bash
 aws eks update-kubeconfig --region us-east-1 --name my-web-app-eks
 kubectl get nodes
+aws eks list-access-entries --cluster-name my-web-app-eks --region us-east-1
 ```
 
-4. Install Argo CD (the lab used the stable installation manifest; pin a compatible release for reproducibility):
+Zero nodes before workloads are scheduled can be normal for Auto Mode.
+
+3. Run **Platform Bootstrap** on main. Verify the successful workflow summary and DEV/QA health.
+4. Access Argo CD locally:
 
 ```bash
-kubectl create namespace argocd
-kubectl apply -n argocd --server-side --force-conflicts -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
-kubectl get pods -n argocd
 kubectl port-forward svc/argocd-server -n argocd 9090:443
 ```
 
-5. Retrieve the initial admin password privately from `argocd-initial-admin-secret`, open `https://localhost:9090`, log in and rotate the password.
-6. Create the Application with the settings above, review the diff, synchronize and enable auto-sync/self-healing. Keep pruning disabled for this lab.
-7. Run **Build and Deploy via Argo CD** on main. Verify the manifest commit and automatic synchronization.
-8. Update the Route 53 alias to the new ALB after infrastructure recreation; reuse the issued ACM certificate.
-9. Verify pods, ingress and HTTPS health.
+Open `https://localhost:9090`. In a separate terminal retrieve the initial password privately (username `admin`):
 
-The current application workflow assumes Argo CD is already installed and configured; Terraform alone does not install it.
+```bash
+kubectl get secret argocd-initial-admin-secret -n argocd -o jsonpath='{.data.password}' | base64 -d; echo
+```
+
+Rotate the initial password; never commit or share it. The local UI uses a self-signed certificate in this lab.
+
+5. Review PROD desired state and manually synchronize `my-web-app-prod` with prune and force disabled. Verify rollout and HTTPS health.
+6. For subsequent releases, run **Build and Deploy to DEV**, verify DEV, promote to QA, verify QA, then promote to PROD with approval and manually sync. This full new-image live sequence remains to be retested.
 
 ## Application Verification
 
-### Check Kubernetes Nodes
+Run only while infrastructure exists:
 
 ```bash
 kubectl get nodes -o wide
-```
-
-### Check Application Pods
-
-```bash
-kubectl get pods -n my-web-app
-```
-
-### Check Deployment
-
-```bash
-kubectl get deployment -n my-web-app
-```
-
-### Check Kubernetes Service
-
-```bash
-kubectl get svc -n my-web-app
-```
-
-### Check Ingress
-
-```bash
-kubectl get ingress -n my-web-app
-```
-
-### Check Deployment Rollout
-
-```bash
-kubectl rollout status deployment/my-web-app \
-  -n my-web-app
-```
-
-### Verify DNS Resolution
-
-```bash
-dig A app.ashokvaddevalli.xyz +short
-```
-
-### Verify HTTPS Access
-
-```bash
+kubectl get applications -n argocd
+for env in dev qa prod; do
+  kubectl get pods,svc,ingress -n "my-web-app-$env"
+  kubectl rollout status deployment/my-web-app-$env -n "my-web-app-$env"
+  kubectl get deployment my-web-app-$env -n "my-web-app-$env" -o jsonpath='{.spec.template.spec.containers[*].image}'; echo
+done
+bash platform/scripts/verify-applications.sh
 curl -i https://app.ashokvaddevalli.xyz/health
+curl -I http://app.ashokvaddevalli.xyz/
 ```
 
-Expected application response:
+The script validates DEV/QA application health and PROD DNS; check PROD separately after manual sync. Expected health response is HTTP 200 with `{"status":"healthy"}`. A valid HTTP redirect may include explicit port `:443`.
 
-```json
-{
-  "status": "healthy"
-}
-```
+### Latest observed results (before teardown)
 
-### Verify HTTP-to-HTTPS Redirection
+| Environment | Ready pods | Image tag | HTTPS health |
+|---|---:|---|---|
+| DEV | 1/1 | d10cac3afced | 200 OK |
+| QA | 2/2 | d10cac3afced | 200 OK |
+| PROD | 3/3 | d10cac3afced | 200 OK |
 
-```bash
-curl -I http://app.ashokvaddevalli.xyz
-```
-
-Expected response if the ALB redirect is active (verify independently of browser HTTPS upgrades):
-
-```text
-HTTP/1.1 301 Moved Permanently
-Location: https://app.ashokvaddevalli.xyz:443/
-```
+All six application pods had zero restarts in the observed outputs. DEV/QA Argo CD sync and health were verified; PROD final Argo CD status was not separately captured after manual sync.
 
 ## Monitoring (Previously Tested)
 
-Prometheus and Grafana were installed using the `kube-prometheus-stack` Helm chart with lab values in `monitoring/prometheus/values.yaml`. Cluster, node, namespace and pod dashboards were verified. A CPU load test demonstrated HPA scaling from two to five replicas and back to two. Grafana was accessed through port forwarding. Monitoring was removed during infrastructure cleanup and is deferred in the current cluster. Loki/Alloy, custom alert delivery and dashboard export were not completed.
+Prometheus and Grafana were installed using the `kube-prometheus-stack` Helm chart with lab values in `monitoring/prometheus/values.yaml`. Cluster, node, namespace and pod dashboards were verified. A CPU load test demonstrated HPA scaling from two to five replicas and back to two. Grafana was accessed through port forwarding. Monitoring was removed during earlier infrastructure cleanup and was not installed in the latest cluster. Loki/Alloy, custom alert delivery and dashboard export were not completed.
 
 ## Troubleshooting and Lessons Learned
 
@@ -544,6 +554,10 @@ Prometheus and Grafana were installed using the `kube-prometheus-stack` Helm cha
 | Argo CD initial OutOfSync | Review diff and adopt existing resources with tracking metadata |
 | Git revision mismatch | Allow Git polling to detect the new commit |
 | Manual replica drift | Auto-sync with self-healing restored desired replicas |
+| Helm image validation failed | Match quoted rendered image value |
+| Docker Hub TLS handshake timeout | Retry succeeded for QA promotion; automated retry deferred |
+| ALB redirect included :443 | Accept explicit default HTTPS port; fix verified |
+| Rollback short tag missing | Registry validation blocked update; full-SHA support deferred |
 
 ## Security Implementation
 
@@ -577,8 +591,13 @@ Prometheus and Grafana were installed using the `kube-prometheus-stack` Helm cha
 - [ ] Implement AWS WAF (optional).
 - [x] Test Git-based rollback.
 - [ ] Test Argo CD dashboard rollback and pruning.
-- [ ] Save declarative Argo CD Application and automate installation.
-- [ ] Install and evaluate Rancher (compatibility check pending).
+- [x] Save declarative AppProject/ApplicationSet and automate Argo CD installation.
+- [x] Implement reusable Helm chart and multi-environment Platform Bootstrap.
+- [x] Deploy DEV, QA and PROD with shared ALB and wildcard TLS.
+- [x] Implement promotion and rollback workflows.
+- [ ] Retest full live promotion and fix/test historical-tag rollback.
+- [ ] Retest corrected bootstrap on a freshly created cluster.
+- [ ] Rancher evaluation (skipped for this phase).
 - [ ] Restore HPA/PDB and monitoring when needed.
 - [ ] Configure monitoring alerts.
 - [ ] Implement AWS cost monitoring and optimization.
@@ -591,7 +610,39 @@ Multi-AZ placement requires additional worker capacity compared with single-node
 
 ### Cleanup and recreation
 
-Before Terraform destroy, disable Argo CD auto-sync and remove the Application safely (avoid unintended cascading deletion), then remove application Ingress and wait for the ALB to be deleted. Remove remaining workloads as appropriate. Run the infrastructure workflow with `destroy` and confirmation `DESTROY`. Verify EKS, managed EC2 instances, load balancers, volumes and other billable resources are gone. Retain the S3 state bucket, OIDC roles, hosted zone and ACM certificate if needed for recreation. Route 53 charges may continue and its alias must be updated after recreation. Do not assume all AWS charges have stopped without checking billing and other regions.
+Stop GitOps reconciliation before removing Ingress resources, so self-healing cannot recreate the ALB. Preserve Git source and the separately managed backend.
+
+```bash
+kubectl delete applicationset my-web-app-appset -n argocd --cascade=orphan
+kubectl delete applications.argoproj.io my-web-app-dev my-web-app-qa my-web-app-prod -n argocd
+for env in dev qa prod; do
+  kubectl delete ingress my-web-app-$env-ingress -n my-web-app-$env
+done
+aws elbv2 describe-load-balancers --region us-east-1 --query 'LoadBalancers[].LoadBalancerName' --output json
+aws elbv2 describe-target-groups --region us-east-1 --query 'TargetGroups[].TargetGroupName' --output json
+```
+
+Wait for project ALB and target groups to disappear. Run **Terraform Infrastructure CI/CD** with `destroy` and confirmation `DESTROY`. No separate Argo CD uninstall or pod deletion is required. Verify remaining resources:
+
+```bash
+aws eks list-clusters --region us-east-1
+aws ec2 describe-instances --region us-east-1 --include-managed-resources --filters 'Name=instance-state-name,Values=pending,running,stopping,stopped,shutting-down' --query 'Reservations[].Instances[].InstanceId' --output json
+aws ec2 describe-volumes --region us-east-1 --include-managed-resources --query 'Volumes[].VolumeId' --output json
+aws elbv2 describe-load-balancers --region us-east-1 --query 'LoadBalancers[].LoadBalancerName' --output json
+aws ec2 describe-addresses --region us-east-1 --query 'Addresses[].PublicIp' --output json
+aws ec2 describe-nat-gateways --region us-east-1 --filter 'Name=state,Values=pending,available,deleting' --query 'NatGateways[].NatGatewayId' --output json
+aws ec2 describe-vpcs --region us-east-1 --query 'Vpcs[].{ID:VpcId,CIDR:CidrBlock,Default:IsDefault}' --output table
+```
+
+### Final cleanup evidence — December 3, 2026
+
+- Terraform Destroy succeeded in 4m 51s: 0 added, 0 changed, 28 destroyed.
+- EKS clusters, active/stopped EC2 instances (including managed nodes), EBS volumes, ALBs, target groups, Elastic IPs and active NAT gateways returned empty results in us-east-1.
+- Project VPC deleted; one VPC with CIDR 172.31.0.0/16 remains, apparently the default VPC (IsDefault not yet verified).
+- S3 state, IAM/OIDC, Route 53 hosted zone, ACM certificate and Docker images retained. DNS aliases may still reference the deleted ALB until the next bootstrap.
+- Estimated retained AWS cost: approximately $0.50–$1/month for hosted zone and small S3 storage, subject to usage. Previously accrued charges remain payable. Other regions, snapshots and unrelated services were not audited; check AWS Billing for actual charges.
+
+The lab can be recreated using Terraform Apply followed by Platform Bootstrap and manual PROD sync. No live application endpoint is promised while infrastructure is destroyed.
 
 ## Project Objective
 
