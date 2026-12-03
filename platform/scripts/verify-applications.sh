@@ -135,13 +135,13 @@ for env in dev qa; do
             "http://$FQDN/" || true)
 
         case "$REDIRECT_RESULT" in
-            "301 https://$FQDN/"|\
-            "302 https://$FQDN/"|\
-            "307 https://$FQDN/"|\
-            "308 https://$FQDN/")
-                REDIRECT_READY=true
-                break
-                ;;
+           "301 https://$FQDN/"|"301 https://$FQDN:443/"|\
+           "302 https://$FQDN/"|"302 https://$FQDN:443/"|\
+           "307 https://$FQDN/"|"307 https://$FQDN:443/"|\
+           "308 https://$FQDN/"|"308 https://$FQDN:443/")
+              REDIRECT_READY=true
+              break
+              ;;
         esac
 
         echo "Waiting for HTTPS redirect ($attempt/60)"
